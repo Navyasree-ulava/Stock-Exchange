@@ -72,7 +72,7 @@ type DB struct {
 
 func connect(path string, conns int) (*sql.DB, error) {
 	// FULL makes SQLite sync on every commit, so a sign up is never lost.
-	q := url.Values{"_pragma": {"busy_timeout(10000)", "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(1)", "cache_size(-4000)"}, "_txlock": {"immediate"}}
+	q := url.Values{"_pragma": {"busy_timeout(10000)", "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(1)", "cache_size(-4000)"}}
 	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?"+q.Encode())
 	if err != nil {
 		return nil, err
@@ -329,23 +329,34 @@ type Candle struct {
 	Volume int64 `json:"volume"`
 }
 
-// Candles returns the newest candles, oldest first.
-func (d *DB) Candles(ctx context.Context, symbol int, interval int64, limit int) ([]Candle, error) {
-	rows, err := d.read.QueryContext(ctx, `SELECT start, open, high, low, close, volume FROM
+// Candles returns the newest candles, oldest first, and the ID of the last
+// trade they include, so that a viewer knows which live trades to add.
+func (d *DB) Candles(ctx context.Context, symbol int, interval int64, limit int) ([]Candle, uint64, error) {
+	// One transaction, so that both answers are from the same moment.
+	tx, err := d.read.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	var last uint64
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(id), 0) FROM trades WHERE symbol = ?`, symbol).Scan(&last); err != nil {
+		return nil, 0, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT start, open, high, low, close, volume FROM
 		(SELECT * FROM candles WHERE symbol = ? AND interval = ? ORDER BY start DESC LIMIT ?) ORDER BY start`, symbol, interval, limit)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []Candle{}
 	for rows.Next() {
 		var c Candle
 		if err := rows.Scan(&c.Start, &c.Open, &c.High, &c.Low, &c.Close, &c.Volume); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	return out, last, rows.Err()
 }
 
 // SkipTo moves an empty database forward without storing anything. It is used

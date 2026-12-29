@@ -595,12 +595,12 @@ func dump(t *testing.T, a *App) string {
 	t.Helper()
 	ctx := context.Background()
 	trades, err1 := a.History.Trades(ctx, 0, 1000)
-	candles, err2 := a.History.Candles(ctx, 0, 60_000, 1000)
+	candles, last, err2 := a.History.Candles(ctx, 0, 60_000, 1000)
 	orders, err3 := a.History.Orders(ctx, 7, 1<<60, 1000)
 	if err1 != nil || err2 != nil || err3 != nil {
 		t.Fatal(err1, err2, err3)
 	}
-	return fmt.Sprint(a.History.Seq(), trades, candles, orders)
+	return fmt.Sprint(a.History.Seq(), trades, candles, last, orders)
 }
 
 func TestDeletedHistoryIsRebuilt(t *testing.T) {
@@ -646,7 +646,7 @@ func TestRobotsTradeAndFollowTheRules(t *testing.T) {
 		}
 	}
 	waitHistory(t, s.app)
-	c, err := s.app.History.Candles(context.Background(), 0, 10_000, 100)
+	c, _, err := s.app.History.Candles(context.Background(), 0, 10_000, 100)
 	if err != nil || len(c) == 0 {
 		t.Fatal("no candles", err)
 	}
