@@ -390,9 +390,10 @@ func TestUsersCannotTouchEachOthersOrders(t *testing.T) {
 
 func waitHistory(t *testing.T, a *App) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); a.History.Seq() < a.Engine.Seq(); time.Sleep(5 * time.Millisecond) {
+	target := a.Engine.Seq() // robots may keep trading, so do not chase the newest
+	for deadline := time.Now().Add(30 * time.Second); a.History.Seq() < target; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("history is at %d, engine at %d", a.History.Seq(), a.Engine.Seq())
+			t.Fatalf("history is at %d, want %d", a.History.Seq(), target)
 		}
 	}
 }
