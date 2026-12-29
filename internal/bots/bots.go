@@ -177,8 +177,8 @@ func (m *maker) act(b *robot) {
 		m.fair = float64(v.last)
 	}
 	// The fair price wanders with short trends and is gently pulled back.
-	m.drift = 0.9*m.drift + rand.NormFloat64()*0.0004
-	m.fair *= 1 + m.drift + rand.NormFloat64()*0.0008 + 0.002*(ref-m.fair)/ref
+	m.drift = 0.9*m.drift + rand.NormFloat64()*0.00008
+	m.fair *= 1 + m.drift + rand.NormFloat64()*0.0004 + 0.002*(ref-m.fair)/ref
 	m.fair = min(max(m.fair, ref/3), ref*3)
 	// Holding too many shares means asking for less, so that they sell.
 	skew := float64(v.shares-makerShares) / makerShares * 0.02
