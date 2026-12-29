@@ -4,7 +4,7 @@ A practice stock exchange with pretend money. People and robots place buy and se
 
 ![The trading screen](docs/trading.png)
 
-[Watch the one minute demo](docs/demo.webm): trade, kill the server, start it again, nothing lost.
+[Watch the short demo](docs/demo.webm): trade, kill the server, start it again, nothing lost.
 
 ## Run it
 
@@ -75,7 +75,41 @@ go test ./...                     all Go tests, under a minute
 cd web && npx playwright test     browser tests, after npm run build (uses your installed Chrome)
 ```
 
-@@RESULTS@@
+## Speed
+
+Measured on a laptop with an Intel i3-1315U (8 threads), 8 GB of memory, an SSD and Windows 11, with Go 1.27.5. The load test runs on the same laptop and competes for the same processor.
+
+Orders are sent on a fixed timetable, even when the server is slow, and delays count from the planned moment. The mix is 70% limit orders, 10% market orders and 20% cancels. All of them are counted, including the 10% or so that are refused, for example because the order to cancel had just been filled. Refusals are saved to disk like everything else.
+
+**The full path**, over HTTP with login, and saved to disk before every answer. Three rounds of 6 seconds per rate, worst round shown:
+
+| Requests per second | p50 | p95 | p99 |
+| ---: | ---: | ---: | ---: |
+| 4,000 | 2.4 ms | 20.4 ms | 39.2 ms |
+| **8,000** | **6.1 ms** | **23.2 ms** | **33.2 ms** |
+
+Two of the three rounds also kept up with 12,000 per second (p99 of 34 and 50 ms), but the third did not, so 8,000 is the number to rely on.
+
+**The engine alone**, which no user can get, because nothing is saved and there is no network: about 356,000 per second on one goroutine, with a p50 of 1.7 µs, a p95 of 7.1 µs and a p99 of 15.9 µs.
+
+**The engine with saving to disk**, without HTTP: 40,000 per second with a p99 of 38 ms, one round. About 42 commands shared each disk sync.
+
+**One slow part, found and fixed.** The profiler showed that every request looked up the login in SQLite. Recent logins are now kept in memory and removed at logout. Over 9 seconds at 8,000 requests per second:
+
+| | Before | After |
+| --- | ---: | ---: |
+| Processor time for login lookups | 8.3 s | 0.55 s |
+| Processor time for the whole server | 39.8 s | 29.1 s |
+
+At 12,000 per second the p50 went from 7.7 and 10.8 ms to 4.9 and 4.4 ms, over two runs each. The p99 at 8,000 did not clearly change, as it depends mostly on the disk.
+
+**Ten minutes alone with the robots**, at six times their normal pace: 58,541 commands, all six rules checked 595 times, and memory steady at 5.7 MB from the fifth minute on.
+
+```
+go run ./cmd/loadtest                         all speed tests
+go run ./cmd/loadtest -mode http -rates 8000  one of them
+go run ./cmd/loadtest -mode soak              ten minutes of robots
+```
 
 ## Limits
 
