@@ -15,7 +15,7 @@ try {
   await desk.goto(server.url)
   await desk.waitForTimeout(25_000)
   await desk.screenshot({ path: path.join(out, 'landing.png') })
-  await signUp(desk, server.url, 'navya')
+  await signUp(desk, server.url, 'trader')
   await desk.getByLabel('Pay at most').fill('1190')
   await desk.getByLabel('Shares', { exact: true }).fill('12')
   await desk.getByRole('button', { name: 'Buy NOVA' }).click()
