@@ -63,11 +63,29 @@ type crasher struct {
 	exe, dir, url string
 	rng           *rand.Rand
 	cmd           *exec.Cmd
-	output        *bytes.Buffer
+	output        *output
 	people        []*http.Client
 
 	mu   sync.Mutex
 	sent map[string]*sent // by client order ID
+}
+
+// output collects what the server prints, and can be read while it runs.
+type output struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (o *output) Write(b []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.text.Write(b)
+}
+
+func (o *output) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.text.String()
 }
 
 func (c *crasher) launch() {
@@ -78,7 +96,7 @@ func (c *crasher) launch() {
 	}
 	addr := l.Addr().String()
 	l.Close()
-	c.url, c.output = "http://"+addr, &bytes.Buffer{}
+	c.url, c.output = "http://"+addr, &output{}
 	c.cmd = exec.Command(c.exe, "-addr", addr, "-data", c.dir, "-bots=false", "-no-limits", "-keep-log", "-snapshot-every", "300")
 	c.cmd.Stderr = c.output
 	if err := c.cmd.Start(); err != nil {

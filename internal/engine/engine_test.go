@@ -30,8 +30,11 @@ func mustSubmit(t *testing.T, e *Engine, c Command) Result {
 func check(t *testing.T, e *Engine) {
 	t.Helper()
 	var problem error
-	if err := errors.Join(e.Read(ctx, func(s *State) { problem = s.Check() }), problem); err != nil {
+	if err := e.Read(ctx, func(s *State) { problem = s.Check() }); err != nil {
 		t.Fatal(err)
+	}
+	if problem != nil {
+		t.Fatal(problem)
 	}
 }
 
@@ -87,16 +90,29 @@ func TestSameOrderFromManyGoroutinesIsCreatedOnce(t *testing.T) {
 	}
 }
 
-// slowLog blocks until it is told to go on.
-type slowLog struct{ release chan struct{} }
+// slowLog says when it is saving, and then blocks until it is told to go on.
+type slowLog struct{ saving, release chan struct{} }
 
-func (l slowLog) Append([]wal.Record) error { <-l.release; return nil }
+func (l slowLog) Append([]wal.Record) error {
+	select {
+	case l.saving <- struct{}{}:
+	default:
+	}
+	<-l.release
+	return nil
+}
 
 func TestFullQueueSaysBusyAtOnce(t *testing.T) {
-	l := slowLog{make(chan struct{})}
+	l := slowLog{make(chan struct{}, 1), make(chan struct{})}
 	e := Start(Config{State: NewState(), Log: l, QueueSize: 4, MaxBatch: 1})
 	var wg sync.WaitGroup
 	var busy atomic.Int64
+	wg.Go(func() {
+		if _, err := e.Submit(ctx, Command{Kind: OpenAccount, Account: 100, Shares: shares(0)}); err != nil {
+			t.Error(err)
+		}
+	})
+	<-l.saving // from here on the engine is stuck and the queue is empty
 	for i := range 20 {
 		wg.Go(func() {
 			_, err := e.Submit(ctx, Command{Kind: OpenAccount, Account: uint64(i + 1), Shares: shares(0)})
@@ -107,13 +123,13 @@ func TestFullQueueSaysBusyAtOnce(t *testing.T) {
 			}
 		})
 	}
-	// 1 is being saved and 4 are waiting, so 15 must be refused straight away.
+	// 4 fit in the queue, so 16 must be refused straight away.
 	deadline := time.Now().Add(5 * time.Second)
-	for busy.Load() < 15 && time.Now().Before(deadline) {
+	for busy.Load() < 16 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if n := busy.Load(); n != 15 {
-		t.Errorf("%d were busy, want 15", n)
+	if n := busy.Load(); n != 16 {
+		t.Errorf("%d were busy, want 16", n)
 	}
 	short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
 	defer cancel()
