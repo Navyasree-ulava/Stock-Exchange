@@ -23,7 +23,16 @@ jobs:
         if: runner.os == 'Linux'
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      - run: go test ./...
+      - name: Run tests
+        shell: bash
+        # A failure is also shown as a message on the run's summary page.
+        run: |
+          set -o pipefail
+          go test ./... 2>&1 | tee test.log && exit 0
+          text=$(grep -vE '^(ok|\?) ' test.log | head -c 3500)
+          text=${text//'%'/'%25'}; text=${text//$'\r'/}; text=${text//$'\n'/'%0A'}
+          echo "::error title=Go tests failed::$text"
+          exit 1
       - run: go run ./cmd/demo
 
   race:
