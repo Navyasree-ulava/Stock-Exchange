@@ -1,0 +1,21 @@
+# build output
+/bin/
+/web/dist/*
+!/web/dist/.gitkeep
+node_modules/
+*.tsbuildinfo
+*.exe
+*.test
+*.prof
+
+# runtime data
+/data/
+/tmp/
+*.db
+*.db-wal
+*.db-shm
+.env
+
+# browser tests
+/web/test-results/
+/web/playwright-report/
