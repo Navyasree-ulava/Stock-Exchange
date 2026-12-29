@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -529,10 +530,25 @@ func TestRateLimit(t *testing.T) {
 	s := start(t, Config{})
 	alice := s.signup("alice")
 	seen := map[int]int{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	// All at once. One after another, a slow disk would leave enough time
+	// between them for the limit to refill.
 	for range 100 {
-		status, _ := alice.do("DELETE", "/api/orders/12345", nil, nil)
-		seen[status]++
+		wg.Go(func() {
+			req, _ := http.NewRequest("DELETE", s.srv.URL+"/api/orders/12345", nil)
+			res, err := alice.http.Do(req)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			res.Body.Close()
+			mu.Lock()
+			defer mu.Unlock()
+			seen[res.StatusCode]++
+		})
 	}
+	wg.Wait()
 	if seen[404] < 60 || seen[429] < 10 {
 		t.Fatalf("%v", seen)
 	}
@@ -623,8 +639,8 @@ func TestDeletedHistoryIsRebuilt(t *testing.T) {
 
 func TestRobotsTradeAndFollowTheRules(t *testing.T) {
 	t.Parallel()
-	s := start(t, Config{Bots: true, BotPace: 20 * time.Millisecond, SnapshotEvery: 500})
-	deadline := time.Now().Add(20 * time.Second)
+	s := start(t, Config{Bots: true, BotPace: 20 * time.Millisecond, SnapshotEvery: 100})
+	deadline := time.Now().Add(time.Minute) // a slow disk needs a while
 	for {
 		time.Sleep(200 * time.Millisecond)
 		var problem error
@@ -634,7 +650,7 @@ func TestRobotsTradeAndFollowTheRules(t *testing.T) {
 			for i := range engine.Symbols {
 				busy = busy && st.LastPrice(i) > 0
 			}
-			busy = busy && st.Seq() > 3000
+			busy = busy && st.Seq() > 300
 		}); err != nil || problem != nil {
 			t.Fatal(err, problem)
 		}

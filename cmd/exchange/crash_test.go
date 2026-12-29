@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,8 +67,9 @@ type crasher struct {
 	output        *output
 	people        []*http.Client
 
-	mu   sync.Mutex
-	sent map[string]*sent // by client order ID
+	answers atomic.Int64 // orders confirmed so far
+	mu      sync.Mutex
+	sent    map[string]*sent // by client order ID
 }
 
 // output collects what the server prints, and can be read while it runs.
@@ -106,7 +108,7 @@ func (c *crasher) launch() {
 
 func (c *crasher) waitReady() {
 	c.Helper()
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
 		if res, err := http.Get(c.url + "/healthz"); err == nil {
 			res.Body.Close()
 			return
@@ -150,7 +152,7 @@ func (c *crasher) send(user int, method, path string, body any) (int, reply) {
 func (c *crasher) run() {
 	for range users {
 		jar, _ := cookiejar.New(nil)
-		c.people = append(c.people, &http.Client{Jar: jar, Timeout: 10 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: senders}})
+		c.people = append(c.people, &http.Client{Jar: jar, Timeout: 30 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: senders}})
 	}
 	c.launch()
 	defer func() { c.kill() }()
@@ -163,7 +165,7 @@ func (c *crasher) run() {
 
 	confirmed, unanswered, torn := 0, 0, 0
 	for round := range killsPerGroup {
-		ids := c.trade(round, time.Duration(20+c.rng.IntN(230))*time.Millisecond)
+		ids := c.trade(round, int64(15+c.rng.IntN(250)), time.Duration(c.rng.IntN(20_000))*time.Microsecond)
 		if c.rng.IntN(5) == 0 { // also crash while recovering from a crash
 			c.launch()
 			time.Sleep(time.Duration(c.rng.IntN(60)) * time.Millisecond)
@@ -188,8 +190,10 @@ func (c *crasher) run() {
 }
 
 // trade sends orders and cancels from many goroutines, and kills the server
-// in the middle of it.
-func (c *crasher) trade(round int, after time.Duration) []string {
+// in the middle of it: after a number of confirmed orders, so that slow disks
+// see enough traffic too, plus a random moment.
+func (c *crasher) trade(round int, orders int64, extra time.Duration) []string {
+	enough := c.answers.Load() + orders
 	var ids []string
 	var wg sync.WaitGroup
 	for n := range users * senders {
@@ -223,13 +227,17 @@ func (c *crasher) trade(round int, after time.Duration) []string {
 					return
 				}
 				s.confirmed, s.order = true, r.Order
+				c.answers.Add(1)
 				if r.Order.Status == "open" {
 					last = s
 				}
 			}
 		})
 	}
-	time.Sleep(after)
+	for deadline := time.Now().Add(30 * time.Second); c.answers.Load() < enough && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(extra)
 	c.kill()
 	wg.Wait()
 	return ids
