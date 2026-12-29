@@ -60,10 +60,16 @@ func (d *DB) CreateSession(ctx context.Context, tokenHash []byte, userID int64, 
 	return err
 }
 
-// UserBySession finds who a login token belongs to.
-func (d *DB) UserBySession(ctx context.Context, tokenHash []byte) (User, error) {
-	return scanUser(d.read.QueryRowContext(ctx, `SELECT u.id, u.username, u.password, u.account
-		FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires > ?`, tokenHash, time.Now().UnixMilli()))
+// UserBySession finds who a login token belongs to and when it expires.
+func (d *DB) UserBySession(ctx context.Context, tokenHash []byte) (u User, expires time.Time, err error) {
+	var ms int64
+	err = d.read.QueryRowContext(ctx, `SELECT u.id, u.username, u.password, u.account, s.expires
+		FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires > ?`, tokenHash, time.Now().UnixMilli()).
+		Scan(&u.ID, &u.Username, &u.Password, &u.Account, &ms)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	return u, time.UnixMilli(ms), err
 }
 
 // DeleteSession logs a session out.

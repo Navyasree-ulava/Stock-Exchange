@@ -66,12 +66,13 @@ type server struct {
 	Config
 	orders, logins, general, sockets *limiter
 	conns                            *counter
+	sessions                         *sessionCache
 	dummyHash                        string
 }
 
 // New returns the handler for the whole site.
 func New(cfg Config) http.Handler {
-	s := &server{Config: cfg, conns: newCounter(maxWSPerUser), dummyHash: hashPassword("not a real password")}
+	s := &server{Config: cfg, conns: newCounter(maxWSPerUser), sessions: newSessionCache(cfg.History), dummyHash: hashPassword("not a real password")}
 	if !cfg.NoLimits {
 		s.orders = newLimiter(20, 60)    // per account
 		s.logins = newLimiter(0.2, 15)   // per address
@@ -356,7 +357,7 @@ func (s *server) cookie(value string, expires time.Time) *http.Cookie {
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 	if hash, ok := sessionHash(r); ok {
-		if err := s.History.DeleteSession(r.Context(), hash); err != nil {
+		if err := s.sessions.end(r.Context(), hash); err != nil {
 			s.internal(w, err)
 			return
 		}
@@ -386,7 +387,7 @@ func (s *server) user(r *http.Request) (history.User, string, error) {
 	if !ok {
 		return history.User{}, "", history.ErrNotFound
 	}
-	u, err := s.History.UserBySession(r.Context(), hash)
+	u, err := s.sessions.get(r.Context(), hash)
 	return u, hex.EncodeToString(hash), err
 }
 
@@ -700,12 +701,12 @@ func (s *server) candles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, limit := page(r, 300)
-	candles, err := s.History.Candles(r.Context(), symbol, interval, min(limit, 1000))
+	candles, last, err := s.History.Candles(r.Context(), symbol, interval, min(limit, 1000))
 	if err != nil {
 		s.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"candles": candles})
+	writeJSON(w, http.StatusOK, map[string]any{"candles": candles, "lastTrade": last})
 }
 
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
